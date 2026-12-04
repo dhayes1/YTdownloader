@@ -12,7 +12,8 @@ use crate::error::EngineError;
 use crate::naming::{sanitize_filename, unique_path};
 use crate::select::{container_for, select_audio, select_video_for};
 use crate::tools::{merge_args, mp3_args};
-use crate::types::{DownloadJob, DownloadKind, JobEvent, JobEventKind, JobId, Phase};
+use crate::transcript;
+use crate::types::{DownloadJob, DownloadKind, JobEvent, JobEventKind, JobId, Phase, TranscriptStatus};
 use crate::ytdlp::{parse_info, RawFormat};
 
 type Emit<'a> = &'a (dyn Fn(JobEventKind) + Send + Sync);
@@ -20,7 +21,7 @@ type Emit<'a> = &'a (dyn Fn(JobEventKind) + Send + Sync);
 /// How a job ended. The same result also goes out as the terminal event.
 #[derive(Debug)]
 pub enum JobOutcome {
-    Done(PathBuf),
+    Done { path: PathBuf, transcript: TranscriptStatus },
     Cancelled,
     Failed(EngineError),
 }
@@ -37,16 +38,20 @@ pub async fn run_job<B: Backend>(
     let emit = |kind: JobEventKind| {
         let _ = events.send(JobEvent { job_id: id, kind });
     };
-    // Files this job created. Removed if the job doesn't succeed.
+    // Files and the per-video folder this job created. Removed if the job doesn't succeed.
     let mut created: Vec<PathBuf> = Vec::new();
+    let mut video_dir: Option<PathBuf> = None;
 
-    let outcome = match run_steps(backend, &job, &cancel, &emit, &mut created).await {
-        Ok(path) => JobOutcome::Done(path),
+    let outcome = match run_steps(backend, &job, &cancel, &emit, &mut created, &mut video_dir).await {
+        Ok((path, transcript)) => JobOutcome::Done { path, transcript },
         Err(e) => {
             for p in &created {
                 let _ = tokio::fs::remove_file(p).await;
             }
-            // A playlist subfolder this job made stays only if something is in it.
+            // Each folder goes only if it's empty: the video's own, then the playlist's.
+            if let Some(dir) = &video_dir {
+                let _ = std::fs::remove_dir(dir);
+            }
             if let Some(name) = &job.subfolder {
                 let _ = std::fs::remove_dir(job.folder.join(sanitize_filename(name)));
             }
@@ -57,21 +62,22 @@ pub async fn run_job<B: Backend>(
         }
     };
     emit(match &outcome {
-        JobOutcome::Done(path) => JobEventKind::Done { path: path.clone() },
+        JobOutcome::Done { path, transcript } => JobEventKind::Done { path: path.clone(), transcript: *transcript },
         JobOutcome::Cancelled => JobEventKind::Cancelled,
         JobOutcome::Failed(e) => JobEventKind::Failed { msg: e.user_message() },
     });
     outcome
 }
 
-/// The job's steps. Returns the final file's path.
+/// The job's steps. Returns the final file's path and what happened to the transcript.
 async fn run_steps<B: Backend>(
     backend: &B,
     job: &DownloadJob,
     cancel: &CancellationToken,
     emit: Emit<'_>,
     created: &mut Vec<PathBuf>,
-) -> Result<PathBuf, EngineError> {
+    video_dir: &mut Option<PathBuf>,
+) -> Result<(PathBuf, TranscriptStatus), EngineError> {
     // Probe again: stream URLs expire, so the UI's earlier probe may be stale.
     emit(JobEventKind::Phase { phase: Phase::Probing });
     let json = tokio::select! {
@@ -99,6 +105,12 @@ async fn run_steps<B: Backend>(
         Some(prefix) => format!("{prefix} - {title}"),
         None => title,
     };
+    let (text, status) = if job.transcript {
+        check(cancel)?;
+        transcript::build(backend, &info, cancel).await?
+    } else {
+        (None, TranscriptStatus::Off)
+    };
     let progress = |done: u64, total: Option<u64>| emit(JobEventKind::Progress { done, total });
 
     match &job.kind {
@@ -110,7 +122,7 @@ async fn run_steps<B: Backend>(
                 video.vcodec.as_deref().unwrap_or(""),
                 audio.acodec.as_deref().unwrap_or(""),
             );
-            let out = unique_path(&dir, &stem, container.ext());
+            let out = place(&dir, &stem, container.ext(), text.as_deref(), created, video_dir)?;
             let video_part = part_path(&out, "video");
             let audio_part = part_path(&out, "audio");
 
@@ -131,11 +143,11 @@ async fn run_steps<B: Backend>(
             check(cancel)?;
 
             remove_parts(&[video_part, audio_part]).await;
-            Ok(out)
+            Ok((out, status))
         }
         DownloadKind::Mp3 => {
             let audio = select_audio(&info).ok_or(EngineError::NoStream("audio"))?;
-            let out = unique_path(&dir, &stem, "mp3");
+            let out = place(&dir, &stem, "mp3", text.as_deref(), created, video_dir)?;
             let audio_part = part_path(&out, "audio");
 
             wait_for_streams(&[audio], cancel).await?;
@@ -150,9 +162,36 @@ async fn run_steps<B: Backend>(
             check(cancel)?;
 
             remove_parts(&[audio_part]).await;
-            Ok(out)
+            Ok((out, status))
         }
     }
+}
+
+/// Where the media file goes. With transcript `text`, that is a folder named for the video inside
+/// `dir`; the transcript is written there right away, next to the media name it will share.
+fn place(
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+    text: Option<&str>,
+    created: &mut Vec<PathBuf>,
+    video_dir: &mut Option<PathBuf>,
+) -> Result<PathBuf, EngineError> {
+    let Some(text) = text else {
+        return Ok(unique_path(dir, stem, ext));
+    };
+    let folder = dir.join(sanitize_filename(stem));
+    let existed = folder.is_dir();
+    std::fs::create_dir_all(&folder)?;
+    if !existed {
+        *video_dir = Some(folder.clone());
+    }
+    let out = unique_path(&folder, stem, ext);
+    let name = out.file_stem().unwrap_or_default().to_string_lossy();
+    let transcript = folder.join(format!("{name}.transcript.txt"));
+    created.push(transcript.clone());
+    std::fs::write(&transcript, text)?;
+    Ok(out)
 }
 
 /// `Song.mkv` → `Song.video.part` in the same folder.
@@ -215,7 +254,7 @@ mod tests {
     use crate::error::EngineError;
     use crate::select::{select_audio, select_video};
     use crate::testing::{FakeBackend, Stage, SYNTH};
-    use crate::types::{DownloadJob, DownloadKind, JobEvent, JobEventKind, JobId, Phase, Probed, Quality};
+    use crate::types::{DownloadJob, DownloadKind, JobEvent, JobEventKind, JobId, Phase, Probed, Quality, TranscriptStatus};
     use crate::ytdlp::parse_info;
     use crate::Engine;
 
@@ -234,7 +273,7 @@ mod tests {
                 c.cancel();
             });
         }
-        let job = DownloadJob { url: "u".into(), kind, folder: folder.to_path_buf(), subfolder: None, prefix: None };
+        let job = DownloadJob { url: "u".into(), kind, folder: folder.to_path_buf(), subfolder: None, prefix: None, transcript: false };
         run_job(fake, JobId(1), job, cancel, &tx).await;
         drop(tx);
         let mut events = Vec::new();
@@ -265,7 +304,7 @@ mod tests {
 
     fn done_path(events: &[JobEvent]) -> PathBuf {
         match &events.last().unwrap().kind {
-            JobEventKind::Done { path } => path.clone(),
+            JobEventKind::Done { path, .. } => path.clone(),
             other => panic!("expected Done, got {other:?}"),
         }
     }
@@ -390,6 +429,7 @@ mod tests {
             folder: folder.to_path_buf(),
             subfolder: subfolder.map(str::to_string),
             prefix: prefix.map(str::to_string),
+            transcript: false,
         };
         let outcome = run_job(fake, JobId(1), job, cancel, &tx).await;
         drop(tx);
@@ -411,7 +451,7 @@ mod tests {
     async fn playlist_job_goes_to_numbered_subfolder() {
         let dir = tempfile::tempdir().unwrap();
         let (outcome, _) = run_placed(&FakeBackend::new(), dir.path(), Some("Road Trip"), Some("01"), CancellationToken::new()).await;
-        let JobOutcome::Done(path) = outcome else { panic!("expected Done") };
+        let JobOutcome::Done { path, .. } = outcome else { panic!("expected Done") };
         assert_eq!(path, dir.path().join("Road Trip").join("01 - Synthetic Video.mkv"));
         assert!(path.is_file());
     }
@@ -423,7 +463,7 @@ mod tests {
         std::fs::create_dir(&sub).unwrap();
         std::fs::write(sub.join("01 - Synthetic Video.mkv"), b"mine").unwrap();
         let (outcome, _) = run_placed(&FakeBackend::new(), dir.path(), Some("Road Trip"), Some("01"), CancellationToken::new()).await;
-        let JobOutcome::Done(path) = outcome else { panic!("expected Done") };
+        let JobOutcome::Done { path, .. } = outcome else { panic!("expected Done") };
         assert!(path.ends_with("01 - Synthetic Video (1).mkv"));
         assert_eq!(std::fs::read(sub.join("01 - Synthetic Video.mkv")).unwrap(), b"mine");
     }
@@ -432,11 +472,11 @@ mod tests {
     async fn playlist_folder_name_is_sanitized() {
         let dir = tempfile::tempdir().unwrap();
         let (outcome, _) = run_placed(&FakeBackend::new(), dir.path(), Some("a/b:c"), None, CancellationToken::new()).await;
-        let JobOutcome::Done(path) = outcome else { panic!("expected Done") };
+        let JobOutcome::Done { path, .. } = outcome else { panic!("expected Done") };
         assert_eq!(path, dir.path().join("abc").join("Synthetic Video.mkv"));
 
         let (outcome, _) = run_placed(&FakeBackend::new(), dir.path(), Some("???"), None, CancellationToken::new()).await;
-        let JobOutcome::Done(path) = outcome else { panic!("expected Done") };
+        let JobOutcome::Done { path, .. } = outcome else { panic!("expected Done") };
         assert_eq!(path, dir.path().join("download").join("Synthetic Video.mkv"));
     }
 
@@ -476,7 +516,7 @@ mod tests {
     async fn run_job_returns_outcome() {
         let dir = tempfile::tempdir().unwrap();
         let (outcome, ev) = run_placed(&FakeBackend::new(), dir.path(), None, None, CancellationToken::new()).await;
-        assert!(matches!(&outcome, JobOutcome::Done(p) if *p == done_path(&ev)));
+        assert!(matches!(&outcome, JobOutcome::Done { path: p, .. } if *p == done_path(&ev)));
 
         let (outcome, _) = run_placed(&FakeBackend::new(), &dir.path().join("gone"), None, None, CancellationToken::new()).await;
         assert!(matches!(outcome, JobOutcome::Failed(EngineError::Folder(_))));
@@ -491,7 +531,7 @@ mod tests {
     async fn engine_start_returns_unique_ids_and_cancel_unknown_is_noop() {
         let dir = tempfile::tempdir().unwrap();
         let engine = Engine::with_backend(FakeBackend::new());
-        let job = DownloadJob { url: "u".into(), kind: DownloadKind::Mp3, folder: dir.path().to_path_buf(), subfolder: None, prefix: None };
+        let job = DownloadJob { url: "u".into(), kind: DownloadKind::Mp3, folder: dir.path().to_path_buf(), subfolder: None, prefix: None, transcript: false };
         let (tx, _rx) = unbounded_channel();
         let a = engine.start(job.clone(), tx.clone());
         let b = engine.start(job, tx);
@@ -503,7 +543,7 @@ mod tests {
     async fn engine_cancel_stops_its_job() {
         let dir = tempfile::tempdir().unwrap();
         let engine = Engine::with_backend(FakeBackend::blocking(Stage::Download));
-        let job = DownloadJob { url: "u".into(), kind: DownloadKind::Mp3, folder: dir.path().to_path_buf(), subfolder: None, prefix: None };
+        let job = DownloadJob { url: "u".into(), kind: DownloadKind::Mp3, folder: dir.path().to_path_buf(), subfolder: None, prefix: None, transcript: false };
         let (tx, mut rx) = unbounded_channel();
         let id = engine.start(job, tx);
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -518,6 +558,168 @@ mod tests {
         .await
         .expect("job should end after cancel");
         assert_eq!(last.unwrap().kind, JobEventKind::Cancelled);
+    }
+
+    // ---- transcripts ----
+
+    /// Runs a transcript-on job through `run_job`.
+    async fn run_transcript(
+        fake: &FakeBackend,
+        kind: DownloadKind,
+        folder: &Path,
+        subfolder: Option<&str>,
+        prefix: Option<&str>,
+        cancel: CancellationToken,
+    ) -> (JobOutcome, Vec<JobEvent>) {
+        let (tx, mut rx) = unbounded_channel();
+        let job = DownloadJob {
+            url: "u".into(),
+            kind,
+            folder: folder.to_path_buf(),
+            subfolder: subfolder.map(str::to_string),
+            prefix: prefix.map(str::to_string),
+            transcript: true,
+        };
+        let outcome = run_job(fake, JobId(1), job, cancel, &tx).await;
+        drop(tx);
+        let mut events = Vec::new();
+        while let Some(e) = rx.recv().await {
+            events.push(e);
+        }
+        (outcome, events)
+    }
+
+    fn status_of(outcome: &JobOutcome) -> TranscriptStatus {
+        match outcome {
+            JobOutcome::Done { transcript, .. } => *transcript,
+            other => panic!("expected Done, got {other:?}"),
+        }
+    }
+
+    /// SYNTH with its uploaded captions hidden, so the video has none.
+    fn synth_without_captions() -> &'static str {
+        Box::leak(SYNTH.replace(r#""subtitles":"#, r#""x_subtitles":"#).into_boxed_str())
+    }
+
+    /// Cancels `cancel` shortly after the test starts.
+    fn cancel_soon(cancel: &CancellationToken) {
+        let c = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            c.cancel();
+        });
+    }
+
+    #[tokio::test]
+    async fn transcript_off_is_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeBackend::new();
+        let ev = run(&fake, video(), dir.path(), None).await;
+        assert_eq!(files(dir.path()), ["Synthetic Video.mkv"]);
+        assert!(matches!(ev.last().unwrap().kind, JobEventKind::Done { transcript: TranscriptStatus::Off, .. }));
+        assert_eq!(fake.fetch_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn single_video_gets_folder_with_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outcome, _) = run_transcript(&FakeBackend::new(), video(), dir.path(), None, None, CancellationToken::new()).await;
+        assert_eq!(status_of(&outcome), TranscriptStatus::Saved);
+        assert_eq!(files(dir.path()), ["Synthetic Video"]);
+        let folder = dir.path().join("Synthetic Video");
+        assert_eq!(files(&folder), ["Synthetic Video.mkv", "Synthetic Video.transcript.txt"]);
+        let JobOutcome::Done { path, .. } = outcome else { unreachable!() };
+        assert_eq!(path, folder.join("Synthetic Video.mkv"));
+        let text = std::fs::read_to_string(folder.join("Synthetic Video.transcript.txt")).unwrap();
+        assert!(text.starts_with("Title: Synthetic Video\nChannel: Test Channel"), "{text}");
+        assert!(text.contains("Transcript: English (uploaded)"));
+    }
+
+    #[tokio::test]
+    async fn playlist_video_gets_nested_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outcome, _) =
+            run_transcript(&FakeBackend::new(), video(), dir.path(), Some("PL"), Some("01"), CancellationToken::new()).await;
+        assert_eq!(status_of(&outcome), TranscriptStatus::Saved);
+        let folder = dir.path().join("PL").join("01 - Synthetic Video");
+        assert_eq!(files(&folder), ["01 - Synthetic Video.mkv", "01 - Synthetic Video.transcript.txt"]);
+    }
+
+    #[tokio::test]
+    async fn mp3_gets_transcript_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outcome, _) = run_transcript(&FakeBackend::new(), DownloadKind::Mp3, dir.path(), None, None, CancellationToken::new()).await;
+        assert_eq!(status_of(&outcome), TranscriptStatus::Saved);
+        assert_eq!(files(&dir.path().join("Synthetic Video")), ["Synthetic Video.mp3", "Synthetic Video.transcript.txt"]);
+    }
+
+    #[tokio::test]
+    async fn no_captions_downloads_flat() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeBackend { json: synth_without_captions(), ..FakeBackend::new() };
+        let (outcome, _) = run_transcript(&fake, video(), dir.path(), None, None, CancellationToken::new()).await;
+        assert_eq!(status_of(&outcome), TranscriptStatus::None);
+        assert_eq!(files(dir.path()), ["Synthetic Video.mkv"]);
+        assert_eq!(fake.fetch_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn empty_transcript_downloads_flat() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeBackend { captions: Some(r#"{"events":[]}"#), ..FakeBackend::new() };
+        let (outcome, _) = run_transcript(&fake, video(), dir.path(), None, None, CancellationToken::new()).await;
+        assert_eq!(status_of(&outcome), TranscriptStatus::None);
+        assert_eq!(files(dir.path()), ["Synthetic Video.mkv"]);
+    }
+
+    #[tokio::test]
+    async fn caption_fetch_failure_downloads_flat() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeBackend { captions_fail: true, ..FakeBackend::new() };
+        let (outcome, _) = run_transcript(&fake, video(), dir.path(), None, None, CancellationToken::new()).await;
+        assert_eq!(status_of(&outcome), TranscriptStatus::Failed);
+        assert_eq!(files(dir.path()), ["Synthetic Video.mkv"]);
+    }
+
+    #[tokio::test]
+    async fn cancel_during_caption_fetch_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = CancellationToken::new();
+        cancel_soon(&cancel);
+        let (outcome, _) = run_transcript(&FakeBackend::blocking(Stage::Captions), video(), dir.path(), None, None, cancel).await;
+        assert!(matches!(outcome, JobOutcome::Cancelled));
+        assert!(files(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn cancel_after_transcript_removes_it_and_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = CancellationToken::new();
+        cancel_soon(&cancel);
+        let fake = FakeBackend::blocking(Stage::Download);
+        let (outcome, _) = run_transcript(&fake, video(), dir.path(), Some("PL"), Some("01"), cancel).await;
+        assert!(matches!(outcome, JobOutcome::Cancelled));
+        assert_eq!(fake.download_calls.load(Ordering::SeqCst), 1, "the job must have got as far as downloading");
+        assert!(files(dir.path()).is_empty(), "{:?}", files(dir.path()));
+    }
+
+    #[tokio::test]
+    async fn second_download_reuses_folder_with_matching_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeBackend::new();
+        for _ in 0..2 {
+            run_transcript(&fake, video(), dir.path(), None, None, CancellationToken::new()).await;
+        }
+        assert_eq!(files(dir.path()), ["Synthetic Video"]);
+        assert_eq!(
+            files(&dir.path().join("Synthetic Video")),
+            [
+                "Synthetic Video (1).mkv",
+                "Synthetic Video (1).transcript.txt",
+                "Synthetic Video.mkv",
+                "Synthetic Video.transcript.txt"
+            ]
+        );
     }
 
     #[tokio::test]

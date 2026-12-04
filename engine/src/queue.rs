@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use crate::backend::{Backend, SystemBackend};
 use crate::error::EngineError;
 use crate::job::{run_job, JobOutcome};
-use crate::types::{DownloadJob, DownloadKind, JobEventKind, JobId, Phase, PlaylistInfo, Quality};
+use crate::types::{DownloadJob, DownloadKind, JobEventKind, JobId, Phase, PlaylistInfo, Quality, TranscriptStatus};
 
 /// Identifies one queue row. Serializes as a plain number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -33,7 +33,7 @@ pub struct GroupId(pub u64);
 pub enum EntryState {
     Waiting,
     Running,
-    Done { path: PathBuf },
+    Done { path: PathBuf, transcript: TranscriptStatus },
     Failed { msg: String },
 }
 
@@ -85,6 +85,7 @@ struct State {
     groups: HashMap<GroupId, QueueGroup>,
     status: QueueStatus,
     choice: DownloadKind,
+    transcripts: bool,
     folder: PathBuf,
     next_id: u64,
     /// True from `start` spawning the runner until the runner decides to exit.
@@ -176,6 +177,7 @@ impl<B: Backend> Queue<B> {
             groups: HashMap::new(),
             status: QueueStatus::Idle,
             choice: DownloadKind::Video { quality: Quality::Best },
+            transcripts: false,
             folder: PathBuf::new(),
             next_id: 1,
             runner_alive: false,
@@ -188,6 +190,11 @@ impl<B: Backend> Queue<B> {
     /// What each entry downloads as; read when the entry starts.
     pub fn set_choice(&self, kind: DownloadKind) {
         self.inner.lock().choice = kind;
+    }
+
+    /// Whether each entry also saves a transcript; read when the entry starts.
+    pub fn set_transcripts(&self, on: bool) {
+        self.inner.lock().transcripts = on;
     }
 
     /// Where each entry is saved; read when the entry starts.
@@ -362,6 +369,7 @@ async fn run<B: Backend>(inner: Arc<Inner<B>>) {
                 folder: s.folder.clone(),
                 subfolder,
                 prefix: entry.prefix,
+                transcript: s.transcripts,
             };
             let cancel = CancellationToken::new();
             s.current = Some((entry.id, cancel.clone()));
@@ -376,7 +384,7 @@ async fn run<B: Backend>(inner: Arc<Inner<B>>) {
         // `set_state` ignores an entry removed while it ran (or just as it finished).
         let removed = !s.entries.iter().any(|e| e.id == id);
         match outcome {
-            JobOutcome::Done(path) => inner.set_state(&mut s, id, EntryState::Done { path }),
+            JobOutcome::Done { path, transcript } => inner.set_state(&mut s, id, EntryState::Done { path, transcript }),
             JobOutcome::Failed(e @ EngineError::Folder(_)) => {
                 inner.set_state(&mut s, id, EntryState::Failed { msg: e.user_message() });
                 return finish(&inner, &mut s, QueueStatus::Paused);
@@ -490,6 +498,9 @@ mod tests {
             self.inner.download(fmt, dest, cancel, progress).await?;
             self.hold(Stage::Download, cancel).await
         }
+        async fn fetch_text(&self, url: &str, cancel: &CancellationToken) -> Result<String, EngineError> {
+            self.inner.fetch_text(url, cancel).await
+        }
         async fn ffmpeg(&self, args: Vec<OsString>, cancel: &CancellationToken) -> Result<(), EngineError> {
             self.inner.ffmpeg(args, cancel).await?;
             self.hold(Stage::Ffmpeg, cancel).await
@@ -544,14 +555,14 @@ mod tests {
     }
 
     fn done(path: &Path) -> EntryState {
-        EntryState::Done { path: path.to_path_buf() }
+        EntryState::Done { path: path.to_path_buf(), transcript: TranscriptStatus::Off }
     }
 
     fn done_path(events: &[QueueEvent], id: EntryId) -> PathBuf {
         states(events)
             .into_iter()
             .find_map(|(i, s)| match s {
-                EntryState::Done { path } if i == id => Some(path),
+                EntryState::Done { path, .. } if i == id => Some(path),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("entry {id:?} never finished: {events:?}"))
@@ -764,6 +775,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn transcripts_setting_is_read_when_each_entry_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let gated = Gated::new(FakeBackend::new(), Stage::Download);
+        let (q, mut rx) = queue(Arc::clone(&gated), dir.path());
+        let a = q.add_video("a".into(), "A".into());
+        let b = q.add_video("b".into(), "B".into());
+        q.start();
+        wait_phase(&mut rx, a, Phase::DownloadingVideo).await;
+        q.set_transcripts(true);
+        gated.open();
+        let ev = collect_until_idle(&mut rx).await;
+
+        let status = |id| {
+            states(&ev).into_iter().find_map(|(i, s)| match s {
+                EntryState::Done { transcript, .. } if i == id => Some(transcript),
+                _ => None,
+            })
+        };
+        assert_eq!(status(a), Some(TranscriptStatus::Off));
+        assert_eq!(status(b), Some(TranscriptStatus::Saved));
+        assert!(done_path(&ev, b).parent().unwrap().join("Synthetic Video.transcript.txt").is_file());
+    }
+
+    #[tokio::test]
     async fn playlist_entries_get_padded_prefix_and_subfolder() {
         let dir = tempfile::tempdir().unwrap();
         let title = "Road Trip: Mix Vol 1";
@@ -833,6 +868,9 @@ mod tests {
             progress: ProgressFn<'_>,
         ) -> Result<(), EngineError> {
             self.0.download(fmt, dest, cancel, progress).await
+        }
+        async fn fetch_text(&self, url: &str, cancel: &CancellationToken) -> Result<String, EngineError> {
+            self.0.fetch_text(url, cancel).await
         }
         async fn ffmpeg(&self, args: Vec<OsString>, cancel: &CancellationToken) -> Result<(), EngineError> {
             self.0.ffmpeg(args, cancel).await
@@ -919,8 +957,8 @@ mod tests {
             serde_json::json!({"type":"status","status":"running"})
         );
         assert_eq!(
-            serde_json::to_value(QueueEvent::State { id: EntryId(1), state: EntryState::Done { path: "x".into() } }).unwrap(),
-            serde_json::json!({"type":"state","id":1,"state":{"type":"done","path":"x"}})
+            serde_json::to_value(QueueEvent::State { id: EntryId(1), state: EntryState::Done { path: "x".into(), transcript: TranscriptStatus::Saved } }).unwrap(),
+            serde_json::json!({"type":"state","id":1,"state":{"type":"done","path":"x","transcript":"saved"}})
         );
         assert_eq!(
             serde_json::to_value(QueueEvent::Progress { id: EntryId(2), done: 5, total: None }).unwrap(),

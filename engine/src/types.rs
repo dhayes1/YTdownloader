@@ -92,6 +92,22 @@ pub struct DownloadJob {
     pub subfolder: Option<String>,
     /// Put before the file name as `{prefix} - ` (a playlist position).
     pub prefix: Option<String>,
+    /// Save the video's captions as a text file in a folder of its own.
+    #[serde(default)]
+    pub transcript: bool,
+}
+
+/// What happened to the transcript of a finished download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TranscriptStatus {
+    /// Not asked for.
+    Off,
+    Saved,
+    /// Asked for, but the video has no usable captions.
+    None,
+    /// Asked for, but fetching or reading the captions failed.
+    Failed,
 }
 
 /// Identifies one download. Serializes as a plain number.
@@ -116,7 +132,7 @@ pub enum Phase {
 pub enum JobEventKind {
     Phase { phase: Phase },
     Progress { done: u64, total: Option<u64> },
-    Done { path: PathBuf },
+    Done { path: PathBuf, transcript: TranscriptStatus },
     Failed { msg: String },
     Cancelled,
 }
@@ -153,6 +169,15 @@ mod tests {
         );
         let p = JobEvent { job_id: JobId(7), kind: JobEventKind::Phase { phase: Phase::DownloadingVideo } };
         assert_eq!(serde_json::to_value(&p).unwrap()["kind"]["phase"], "downloadingVideo");
+    }
+
+    #[test]
+    fn transcript_status_json_shape() {
+        let j = |s| serde_json::to_value(s).unwrap();
+        assert_eq!(j(TranscriptStatus::Off), "off");
+        assert_eq!(j(TranscriptStatus::Saved), "saved");
+        assert_eq!(j(TranscriptStatus::None), "none");
+        assert_eq!(j(TranscriptStatus::Failed), "failed");
     }
 
     #[test]

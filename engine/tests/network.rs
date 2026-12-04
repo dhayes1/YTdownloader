@@ -67,7 +67,7 @@ async fn real_two_mp3_queue() {
     assert_eq!(entries.len(), 2);
     let sub = dir.path().join(engine::naming::sanitize_filename(&playlist.title));
     for e in &entries {
-        let EntryState::Done { path } = &e.state else { panic!("expected Done, got {:?}", e.state) };
+        let EntryState::Done { path, .. } = &e.state else { panic!("expected Done, got {:?}", e.state) };
         assert_eq!(path.parent().unwrap(), sub);
         assert_eq!(path.extension().unwrap(), "mp3");
         assert!(path.file_name().unwrap().to_string_lossy().starts_with(e.prefix.as_deref().unwrap()));
@@ -98,6 +98,7 @@ async fn real_cancel_then_restart() {
         folder: dir.path().to_path_buf(),
         subfolder: None,
         prefix: None,
+        transcript: false,
     };
 
     // First run: cancel partway through the video stream.
@@ -139,7 +140,7 @@ async fn real_mp3_download() {
     let engine = Engine::new();
     let (tx, mut rx) = unbounded_channel();
     engine.start(
-        DownloadJob { url: test_url(), kind: DownloadKind::Mp3, folder: dir.path().to_path_buf(), subfolder: None, prefix: None },
+        DownloadJob { url: test_url(), kind: DownloadKind::Mp3, folder: dir.path().to_path_buf(), subfolder: None, prefix: None, transcript: false },
         tx,
     );
 
@@ -155,7 +156,7 @@ async fn real_mp3_download() {
     .expect("download took over 5 minutes");
 
     match last.kind {
-        JobEventKind::Done { path } => {
+        JobEventKind::Done { path, .. } => {
             assert_eq!(path.extension().unwrap(), "mp3");
             assert!(std::fs::metadata(&path).unwrap().len() > 0);
         }
@@ -183,4 +184,46 @@ async fn real_video_in_playlist_lookups() {
     assert!(matches!(r, Probed::VideoInPlaylist { lookup: PlaylistLookup::Unavailable, .. }), "private: {r:?}");
     let r = engine.probe(mix).await.unwrap();
     assert!(matches!(r, Probed::VideoInPlaylist { lookup: PlaylistLookup::Mix, .. }), "mix: {r:?}");
+}
+
+/// A real captioned video with the transcript option on saves a transcript file.
+#[tokio::test]
+#[ignore = "needs network, yt-dlp, ffmpeg, and Deno"]
+async fn real_transcript() {
+    use engine::TranscriptStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::new();
+    let (tx, mut rx) = unbounded_channel();
+    engine.start(
+        DownloadJob {
+            url: test_url(),
+            kind: DownloadKind::Mp3,
+            folder: dir.path().to_path_buf(),
+            subfolder: None,
+            prefix: None,
+            transcript: true,
+        },
+        tx,
+    );
+    let last = tokio::time::timeout(Duration::from_secs(300), async {
+        loop {
+            let e = rx.recv().await.expect("job ended without a terminal event");
+            if e.is_terminal() {
+                return e;
+            }
+        }
+    })
+    .await
+    .expect("download took over 5 minutes");
+
+    let JobEventKind::Done { path, transcript } = last.kind else { panic!("expected Done, got {:?}", last.kind) };
+    assert_eq!(transcript, TranscriptStatus::Saved);
+    let file = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| p.to_string_lossy().ends_with(".transcript.txt"))
+        .expect("a transcript file next to the media");
+    let text = std::fs::read_to_string(&file).unwrap();
+    println!("{}\n{}", file.display(), text.lines().take(12).collect::<Vec<_>>().join("\n"));
+    assert!(text.starts_with("Title: "), "{text}");
 }

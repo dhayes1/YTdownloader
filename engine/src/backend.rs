@@ -1,4 +1,4 @@
-//! The engine's only contact with the outside world. Jobs call these three methods, so tests
+//! The engine's only contact with the outside world. Jobs call these methods, so tests
 //! swap in a fake and V2 can change how downloads happen without touching the job logic.
 
 use std::ffi::OsString;
@@ -28,6 +28,9 @@ pub trait Backend: Send + Sync + 'static {
         cancel: &CancellationToken,
         progress: ProgressFn<'_>,
     ) -> Result<(), EngineError>;
+
+    /// The body of a plain GET of `url`, as text.
+    async fn fetch_text(&self, url: &str, cancel: &CancellationToken) -> Result<String, EngineError>;
 
     /// Runs ffmpeg with `args`; the last argument is the output file.
     async fn ffmpeg(&self, args: Vec<OsString>, cancel: &CancellationToken) -> Result<(), EngineError>;
@@ -60,6 +63,18 @@ impl Backend for SystemBackend {
         download_ranged(&self.client, url, &fmt.http_headers, CHUNK_SIZE, dest, cancel, progress)
             .await
             .map(|_| ())
+    }
+
+    async fn fetch_text(&self, url: &str, cancel: &CancellationToken) -> Result<String, EngineError> {
+        let get = async {
+            let resp = self.client.get(url).send().await.map_err(|e| EngineError::Http(e.to_string()))?;
+            let resp = resp.error_for_status().map_err(|e| EngineError::Http(e.to_string()))?;
+            resp.text().await.map_err(|e| EngineError::Http(e.to_string()))
+        };
+        tokio::select! {
+            _ = cancel.cancelled() => Err(EngineError::Cancelled),
+            r = get => r,
+        }
     }
 
     async fn ffmpeg(&self, args: Vec<OsString>, cancel: &CancellationToken) -> Result<(), EngineError> {

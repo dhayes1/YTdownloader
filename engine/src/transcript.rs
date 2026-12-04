@@ -10,12 +10,12 @@
 //! - Each track lists several formats; the entry with `ext == "json3"` carries the timed text.
 //!   Its `url` could be fetched directly over plain HTTP, with no extra headers.
 
-// Nothing calls this yet; the job wires it in next.
-#![allow(dead_code)]
-
 use serde::Deserialize;
+use tokio_util::sync::CancellationToken;
 
+use crate::backend::Backend;
 use crate::error::EngineError;
+use crate::types::TranscriptStatus;
 use crate::ytdlp::{RawCaption, RawInfo};
 
 /// A line closes at a sentence end once it spans at least this long.
@@ -63,13 +63,40 @@ pub(crate) fn choose_track(info: &RawInfo) -> Option<CaptionTrack> {
         info.subtitles.keys().filter(|k| k.as_str() == lang || k.starts_with(&regional)).collect();
     // Exact language first, then regional variants in a stable order.
     uploaded.sort_by_key(|k| (k.as_str() != lang, k.to_string()));
-    if let Some(track) = uploaded.first().and_then(|k| json3_entry(k, &info.subtitles[*k], false)) {
+    // The first matching key that actually has a json3 file.
+    if let Some(track) = uploaded.iter().find_map(|k| json3_entry(k, &info.subtitles[*k], false)) {
         return Some(track);
     }
 
     let orig = format!("{lang}-orig");
     let auto_key = [orig.as_str(), lang].into_iter().find(|k| info.automatic_captions.contains_key(*k))?;
     json3_entry(auto_key, &info.automatic_captions[auto_key], true)
+}
+
+/// Fetches and renders the video's transcript. Returns the file text (only when there is any) and
+/// what to report: `Saved`, `None` (no usable captions), or `Failed` (fetching or reading them
+/// went wrong). Only a cancel is an error: a transcript problem must never fail the download.
+pub(crate) async fn build<B: Backend>(
+    backend: &B,
+    info: &RawInfo,
+    cancel: &CancellationToken,
+) -> Result<(Option<String>, TranscriptStatus), EngineError> {
+    let Some(track) = choose_track(info) else {
+        return Ok((None, TranscriptStatus::None));
+    };
+    let raw = match backend.fetch_text(&track.url, cancel).await {
+        Ok(raw) => raw,
+        Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
+        Err(_) => return Ok((None, TranscriptStatus::Failed)),
+    };
+    let Ok(cues) = parse_json3(&raw) else {
+        return Ok((None, TranscriptStatus::Failed));
+    };
+    let lines = group_lines(&cues);
+    if lines.is_empty() {
+        return Ok((None, TranscriptStatus::None));
+    }
+    Ok((Some(render(info, &track, &lines)), TranscriptStatus::Saved))
 }
 
 #[derive(Deserialize)]
@@ -252,6 +279,15 @@ mod tests {
     fn no_json3_entry_is_none() {
         let i = info(r#"{"language":"en","subtitles":{"en":[{"ext":"vtt","url":"https://x/en.vtt"}]}}"#);
         assert_eq!(choose_track(&i), None);
+    }
+
+    #[test]
+    fn uploaded_falls_through_to_next_key_with_json3() {
+        let i = info(
+            r#"{"language":"en","subtitles":{"en":[{"ext":"vtt","url":"https://x/en.vtt"}],"en-US":[{"ext":"json3","url":"https://x/en-US.json3"}]}}"#,
+        );
+        let t = choose_track(&i).unwrap();
+        assert_eq!((t.lang.as_str(), t.auto), ("en-US", false));
     }
 
     #[test]

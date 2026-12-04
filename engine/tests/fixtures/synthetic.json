@@ -1,4 +1,4 @@
-{"title":"Synthetic Video","duration":754.0,"thumbnail":"https://i.ytimg.com/vi/x/maxresdefault.jpg","formats":[
+{"title":"Synthetic Video","language":"en","channel":"Test Channel","upload_date":"20070107","subtitles":{"en":[{"ext":"json3","url":"https://x/en.json3","name":"English"}]},"duration":754.0,"thumbnail":"https://i.ytimg.com/vi/x/maxresdefault.jpg","formats":[
 {"format_id":"sb0","protocol":"mhtml","ext":"mhtml","vcodec":"none","acodec":"none","url":"https://x/sb"},
 {"format_id":"139","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","filesize":1000000,"url":"https://x/139","http_headers":{"User-Agent":"UA"}},
 {"format_id":"140","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","filesize":4000000,"url":"https://x/140","http_headers":{"User-Agent":"UA"}},
