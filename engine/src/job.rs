@@ -714,8 +714,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cancel = CancellationToken::new();
         cancel_soon(&cancel);
-        let (outcome, _) = run_transcript(&FakeBackend::blocking(Stage::Captions), video(), dir.path(), None, None, cancel).await;
+        let fake = FakeBackend::blocking(Stage::Captions);
+        let (outcome, _) = run_transcript(&fake, video(), dir.path(), Some("PL"), Some("01"), cancel).await;
         assert!(matches!(outcome, JobOutcome::Cancelled));
+        assert_eq!(fake.fetch_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(fake.download_calls.load(Ordering::SeqCst), 0);
+        assert!(!dir.path().join("PL").exists());
         assert!(files(dir.path()).is_empty());
     }
 

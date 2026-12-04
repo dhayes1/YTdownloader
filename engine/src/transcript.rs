@@ -51,25 +51,29 @@ fn json3_entry(key: &str, entries: &[RawCaption], auto: bool) -> Option<CaptionT
 /// auto-generated original. Machine translations are never chosen. `None` when the original
 /// language is unknown or the matching track has no `json3` file.
 pub(crate) fn choose_track(info: &RawInfo) -> Option<CaptionTrack> {
+    let base = |k: &str| k.split('-').next().unwrap_or(k).to_string();
     let orig_key = info.automatic_captions.keys().filter(|k| k.ends_with("-orig")).min();
     let lang = info
         .language
         .as_deref()
         .or_else(|| orig_key.map(|k| k.trim_end_matches("-orig")))
         .filter(|l| !l.is_empty())?;
-    let regional = format!("{lang}-");
+    let lang_base = base(lang);
 
-    let mut uploaded: Vec<&String> =
-        info.subtitles.keys().filter(|k| k.as_str() == lang || k.starts_with(&regional)).collect();
-    // Exact language first, then regional variants in a stable order.
+    let mut uploaded: Vec<&String> = info.subtitles.keys().filter(|k| base(k) == lang_base).collect();
+    // Exact key first, then other keys sharing the base code in a stable order.
     uploaded.sort_by_key(|k| (k.as_str() != lang, k.to_string()));
     // The first matching key that actually has a json3 file.
     if let Some(track) = uploaded.iter().find_map(|k| json3_entry(k, &info.subtitles[*k], false)) {
         return Some(track);
     }
 
-    let orig = format!("{lang}-orig");
-    let auto_key = [orig.as_str(), lang].into_iter().find(|k| info.automatic_captions.contains_key(*k))?;
+    // The original auto track is the only auto track ever used when one exists: every plain key
+    // beside it is a machine translation.
+    if let Some(key) = orig_key {
+        return json3_entry(key, &info.automatic_captions[key], true);
+    }
+    let auto_key = [lang, lang_base.as_str()].into_iter().find(|k| info.automatic_captions.contains_key(*k))?;
     json3_entry(auto_key, &info.automatic_captions[auto_key], true)
 }
 
@@ -294,6 +298,24 @@ mod tests {
     fn exact_language_match_beats_regional() {
         let t = choose_track(&video(Some("en"), &["en-US", "en"], &[])).unwrap();
         assert_eq!(t.lang, "en");
+    }
+
+    #[test]
+    fn orig_wins_when_language_metadata_disagrees() {
+        let t = choose_track(&video(Some("en"), &[], &["es-orig", "en", "fr"])).unwrap();
+        assert_eq!((t.lang.as_str(), t.auto), ("es-orig", true));
+    }
+
+    #[test]
+    fn regional_language_matches_base_codes() {
+        let t = choose_track(&video(Some("en-US"), &[], &["en-orig", "en", "de"])).unwrap();
+        assert_eq!((t.lang.as_str(), t.auto), ("en-orig", true));
+    }
+
+    #[test]
+    fn regional_language_matches_uploaded_base() {
+        let t = choose_track(&video(Some("en-US"), &["en"], &[])).unwrap();
+        assert_eq!((t.lang.as_str(), t.auto), ("en", false));
     }
 
     #[test]

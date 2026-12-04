@@ -49,6 +49,7 @@ Tip: to queue a whole playlist, paste the playlist's own link (`youtube.com/play
 - [ ] **Transcripts, no captions:** a video without captions still downloads as usual (no video folder); the row says "✓ Done · no transcript".
 - [ ] **Transcripts with MP3:** with MP3 and Transcripts ticked, the `.mp3` and `.transcript.txt` are both in the video's folder.
 - [ ] **Transcripts remembered:** leave the box ticked, restart the app; it is still ticked.
+- [ ] **Transcripts, Stop:** with Transcripts ticked, Stop during a video's download: no video folder or `.transcript.txt` is left behind.
 - [ ] **Long list:** with many rows, the list scrolls on its own and the rest of the window stays put.
 
 ## Cancel (after each: no `.part` file and no partial output file in the folder)
