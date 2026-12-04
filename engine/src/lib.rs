@@ -11,6 +11,7 @@ pub mod select;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod tools;
+mod transcript;
 pub mod types;
 pub mod ytdlp;
 

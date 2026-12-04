@@ -23,6 +23,25 @@ pub struct RawInfo {
     pub webpage_url: Option<String>,
     #[serde(default)]
     pub entries: Vec<RawEntry>,
+    /// Uploaded caption tracks, keyed by language code.
+    #[serde(default)]
+    pub subtitles: HashMap<String, Vec<RawCaption>>,
+    /// Auto-generated caption tracks, keyed by language code (`<lang>-orig` is the original).
+    #[serde(default)]
+    pub automatic_captions: HashMap<String, Vec<RawCaption>>,
+    /// The video's spoken language, when yt-dlp knows it.
+    pub language: Option<String>,
+    pub channel: Option<String>,
+    /// `YYYYMMDD`.
+    pub upload_date: Option<String>,
+}
+
+/// One caption file offered for a track, in one format (`json3`, `vtt`, ...).
+#[derive(Debug, Clone, Deserialize)]
+pub struct RawCaption {
+    pub ext: Option<String>,
+    pub url: Option<String>,
+    pub name: Option<String>,
 }
 
 /// One item of a flat playlist listing.
