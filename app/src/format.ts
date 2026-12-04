@@ -1,6 +1,6 @@
 // Small display helpers. Pure functions, tested in format.test.ts.
 
-import type { Phase, Quality } from './types';
+import type { Phase, Quality, TranscriptStatus } from './types';
 
 const PHASE_TEXT: Record<Phase, string> = {
   probing: 'Getting video info',
@@ -30,5 +30,17 @@ export function qualityLabel(q: Quality): string {
       return `Up to ${q.height}p`;
     case 'smallest':
       return 'Smallest';
+  }
+}
+
+/** The row text for a finished video, noting a missing or failed transcript. */
+export function doneText(t: TranscriptStatus): string {
+  switch (t) {
+    case 'none':
+      return '✓ Done · no transcript';
+    case 'failed':
+      return '✓ Done · transcript failed';
+    default:
+      return '✓ Done';
   }
 }

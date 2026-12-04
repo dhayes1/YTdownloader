@@ -9,12 +9,19 @@ pub const STORE_FILE: &str = "settings.json";
 pub const LAST_FOLDER: &str = "lastFolder";
 /// Store key for the remembered download choice (video quality or MP3).
 pub const CHOICE: &str = "choice";
+/// Store key for the Transcripts checkbox.
+pub const TRANSCRIPTS: &str = "transcripts";
 /// Store key for the last video quality picked, so MP3 -> Video can restore it.
 pub const VIDEO_QUALITY: &str = "videoQuality";
 
 /// The saved video quality if it deserializes; otherwise Best.
 pub fn resolve_video_quality(saved: Option<serde_json::Value>) -> Quality {
     saved.and_then(|v| serde_json::from_value(v).ok()).unwrap_or(Quality::Best)
+}
+
+/// The saved Transcripts setting if it is a boolean; otherwise off.
+pub fn resolve_transcripts(saved: Option<serde_json::Value>) -> bool {
+    saved.and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 /// The saved choice if it deserializes; otherwise best-quality video.
@@ -72,4 +79,16 @@ mod video_quality_tests {
     #[test] fn resolve_video_quality_defaults_to_best() { assert_eq!(resolve_video_quality(None), Quality::Best); }
     #[test] fn resolve_video_quality_uses_saved() { assert_eq!(resolve_video_quality(Some(serde_json::json!({"type":"upTo","height":720}))), Quality::UpTo { height: 720 }); }
     #[test] fn resolve_video_quality_ignores_garbage() { assert_eq!(resolve_video_quality(Some(serde_json::json!(5))), Quality::Best); }
+}
+
+#[cfg(test)]
+mod transcripts_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_transcripts_defaults_off() {
+        assert!(!resolve_transcripts(None));
+        assert!(!resolve_transcripts(Some(serde_json::json!("x"))));
+        assert!(resolve_transcripts(Some(serde_json::json!(true))));
+    }
 }

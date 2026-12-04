@@ -44,6 +44,11 @@ Tip: to queue a whole playlist, paste the playlist's own link (`youtube.com/play
 - [ ] **Quality change mid-queue:** change the quality while rows are running; only rows that haven't started use the new choice.
 - [ ] **Same video twice:** the second file is named `… (1).mp4` / `.mkv` / `.mp3`; the first is untouched.
 - [ ] **MP3:** an MP3 queue completes and the files play.
+- [ ] **Transcripts, single video:** tick Transcripts, add a captioned video, Start. It lands in `<folder>\<Title>\` with the video and `<Title>.transcript.txt`; the row says "✓ Done".
+- [ ] **Transcripts, playlist:** add a 2-video playlist with Transcripts ticked; each video gets its own `NN - Title\` folder inside the playlist folder, with its `.transcript.txt`.
+- [ ] **Transcripts, no captions:** a video without captions still downloads as usual (no video folder); the row says "✓ Done · no transcript".
+- [ ] **Transcripts with MP3:** with MP3 and Transcripts ticked, the `.mp3` and `.transcript.txt` are both in the video's folder.
+- [ ] **Transcripts remembered:** leave the box ticked, restart the app; it is still ticked.
 - [ ] **Long list:** with many rows, the list scrolls on its own and the rest of the window stays put.
 
 ## Cancel (after each: no `.part` file and no partial output file in the folder)

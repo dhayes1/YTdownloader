@@ -46,6 +46,9 @@ function setKind(kind: 'video' | 'mp3'): void {
   api.setChoice(state.choice).catch(quiet);
 }
 
+// Set once the user ticks or clears Transcripts, so the startup load doesn't overwrite it.
+let transcriptsTouched = false;
+
 function wire(): void {
   const url = root.querySelector<HTMLInputElement>('#url')!;
   // The paste event fires before the text lands in the box, so read it on the next tick.
@@ -87,6 +90,13 @@ function wire(): void {
     setChoice({ type: 'video', quality: QUALITY_CHOICES[Number(quality.value)] }),
   );
 
+  const transcripts = root.querySelector<HTMLInputElement>('#transcripts')!;
+  transcripts.addEventListener('change', () => {
+    transcriptsTouched = true;
+    dispatch({ type: 'transcriptsChanged', on: transcripts.checked });
+    api.setTranscripts(transcripts.checked).catch(quiet);
+  });
+
   root.querySelector('#folder-btn')!.addEventListener('click', async () => {
     const folder = await api.pickFolder();
     if (folder) dispatch({ type: 'folderChanged', folder });
@@ -121,14 +131,16 @@ async function init(): Promise<void> {
   wire();
   render(state, root);
   await api.onQueueEvent((event) => dispatch({ type: 'queueEvent', event }));
-  const [folder, missing, choice, quality] = await Promise.all([
+  const [folder, missing, choice, quality, transcripts] = await Promise.all([
     api.getFolder(),
     api.missingTools(),
     api.getChoice(),
     api.getVideoQuality(),
+    api.getTranscripts(),
   ]);
   dispatch({ type: 'folderChanged', folder });
   dispatch({ type: 'toolsChecked', missing });
+  if (!transcriptsTouched) dispatch({ type: 'transcriptsLoaded', on: transcripts });
   if (!choiceTouched) {
     dispatch({ type: 'videoQualityLoaded', quality });
     dispatch({ type: 'choiceChanged', choice });

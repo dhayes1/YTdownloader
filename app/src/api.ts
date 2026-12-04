@@ -18,6 +18,8 @@ export const clearFinished = () => invoke<void>('clear_finished');
 export const getChoice = () => invoke<Choice>('get_choice');
 export const getVideoQuality = () => invoke<Quality>('get_video_quality');
 export const setChoice = (choice: Choice) => invoke<void>('set_choice', { choice });
+export const getTranscripts = () => invoke<boolean>('get_transcripts');
+export const setTranscripts = (on: boolean) => invoke<void>('set_transcripts', { on });
 export const getFolder = () => invoke<string>('get_folder');
 export const pickFolder = () => invoke<string | null>('pick_folder');
 export const reveal = (path: string) => invoke<void>('reveal', { path });

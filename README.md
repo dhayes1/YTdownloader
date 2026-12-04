@@ -15,7 +15,7 @@ a row or a whole playlist (cancelling it if it's running), and **Clear finished*
 failed rows. A link to a video inside a playlist asks whether to add the whole playlist or just that
 video. Pasting a link adds it straight away, and your last video quality is remembered. Closing the
 window while downloads are running asks "Downloads are in progress. Close anyway?" (**Close** or
-**Keep downloading**). The PC stays awake while the queue runs. The queue isn't saved between runs.
+**Keep downloading**). Tick **Transcripts** to also save each video's captions as `<Title>.transcript.txt`; a video that has captions then goes in its own folder (`<folder>\<Title>\`, or `<playlist title>\NN - Title\` inside a playlist), and the setting is remembered. The PC stays awake while the queue runs. The queue isn't saved between runs.
 
 ## Prerequisites
 

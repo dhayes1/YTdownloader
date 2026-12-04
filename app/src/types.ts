@@ -45,10 +45,13 @@ export type Probed =
 
 export type Phase = 'probing' | 'downloadingVideo' | 'downloadingAudio' | 'merging' | 'converting';
 
+/** Whether a finished video's transcript was saved (engine `TranscriptStatus`). */
+export type TranscriptStatus = 'off' | 'saved' | 'none' | 'failed';
+
 export type EntryState =
   | { type: 'waiting' }
   | { type: 'running' }
-  | { type: 'done'; path: string }
+  | { type: 'done'; path: string; transcript: TranscriptStatus }
   | { type: 'failed'; msg: string };
 
 export interface QueueEntry {

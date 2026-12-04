@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_store::StoreExt;
 use tokio::sync::oneshot;
 
-use crate::settings::{resolve_choice, resolve_folder, resolve_video_quality, CHOICE, LAST_FOLDER, STORE_FILE, VIDEO_QUALITY};
+use crate::settings::{resolve_choice, resolve_folder, resolve_transcripts, resolve_video_quality, CHOICE, LAST_FOLDER, STORE_FILE, TRANSCRIPTS, VIDEO_QUALITY};
 
 /// Event name the frontend listens on; the payload is an `engine::QueueEvent`.
 pub const QUEUE_EVENT: &str = "queue-event";
@@ -90,6 +90,21 @@ pub async fn set_choice(app: AppHandle, queue: State<'_, Queue>, choice: Downloa
         }
     }
     queue.set_choice(choice);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_transcripts(app: AppHandle) -> bool {
+    resolve_transcripts(app.store(STORE_FILE).ok().and_then(|s| s.get(TRANSCRIPTS)))
+}
+
+#[tauri::command]
+pub async fn set_transcripts(app: AppHandle, queue: State<'_, Queue>, on: bool) -> Result<(), String> {
+    if let Ok(store) = app.store(STORE_FILE) {
+        store.set(TRANSCRIPTS, serde_json::Value::Bool(on));
+        let _ = store.save();
+    }
+    queue.set_transcripts(on);
     Ok(())
 }
 

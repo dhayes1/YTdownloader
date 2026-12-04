@@ -98,7 +98,7 @@ describe('queue events', () => {
     s = run([ev({ type: 'progress', id: 1, done: 5, total: null })], s);
     expect(s.rows[0].percent).toBeNull();
 
-    s = run([ev({ type: 'state', id: 1, state: { type: 'done', path: 'C:\\Videos\\a.mp4' } })], s);
+    s = run([ev({ type: 'state', id: 1, state: { type: 'done', path: 'C:\\Videos\\a.mp4', transcript: 'off' } })], s);
     expect(s.lastDonePath).toBe('C:\\Videos\\a.mp4');
     expect(s.rows[0].percent).toBeNull();
     expect(s.rows[1].state).toEqual({ type: 'waiting' });
@@ -164,11 +164,17 @@ describe('derived', () => {
   test('totals count done, failed and waiting', () => {
     const s = run([
       added([entry(1), entry(2), entry(3), entry(4)]),
-      ev({ type: 'state', id: 1, state: { type: 'done', path: 'p' } }),
+      ev({ type: 'state', id: 1, state: { type: 'done', path: 'p', transcript: 'off' } }),
       ev({ type: 'state', id: 2, state: { type: 'failed', msg: 'm' } }),
       ev({ type: 'state', id: 3, state: { type: 'running' } }),
     ]);
     expect(totals(s)).toEqual({ done: 1, failed: 1, waiting: 1 });
+  });
+
+  test('transcripts flag is stored and loaded', () => {
+    expect(initialState.transcripts).toBe(false);
+    expect(run([{ type: 'transcriptsChanged', on: true }]).transcripts).toBe(true);
+    expect(run([{ type: 'transcriptsLoaded', on: true }]).transcripts).toBe(true);
   });
 
   test('choice change is stored', () => {

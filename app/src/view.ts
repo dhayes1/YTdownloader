@@ -1,7 +1,7 @@
 // Draws a State onto the elements in index.html and keeps the queue list in sync.
 // No logic beyond "what to show"; clicks are handled by delegation in main.ts via data-* attributes.
 
-import { QUALITY_CHOICES, phaseText, qualityLabel } from './format';
+import { QUALITY_CHOICES, doneText, phaseText, qualityLabel } from './format';
 import { canAdd, canStart, queueLayout, totals, waitingCount, type Row, type State } from './state';
 
 const INSTALL_HINTS: Record<string, string> = {
@@ -98,7 +98,7 @@ function updateRow(e: RowEls, r: Row, s: State): void {
       setText(e.percent, r.percent === null ? '' : `${r.percent}%`);
       break;
     case 'done':
-      setText(e.state, '✓ Done');
+      setText(e.state, doneText(r.state.transcript));
       stateClass += ' ok-text';
       break;
     case 'failed':
@@ -236,6 +236,7 @@ export function render(s: State, root: HTMLElement): void {
     quality.value = String(Math.max(0, i));
   }
   quality.hidden = !isVideo;
+  el<HTMLInputElement>(root, 'transcripts').checked = s.transcripts;
 
   // Folder
   const folder = el(root, 'folder');

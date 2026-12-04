@@ -238,7 +238,16 @@ button:focus-visible {
   opacity: 0.45;
 }
 
-/* Resolution + folder */
+/* Resolution + folder + Transcripts */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
+}
+
 .row {
   display: flex;
   gap: 8px;

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { QUALITY_CHOICES, phaseText, qualityLabel } from './format';
+import { QUALITY_CHOICES, doneText, phaseText, qualityLabel } from './format';
 
 test('phase text', () => {
   expect(phaseText('probing')).toBe('Getting video info');
@@ -23,4 +23,11 @@ test('quality choices in order', () => {
     { type: 'upTo', height: 720 },
     { type: 'smallest' },
   ]);
+});
+
+test('done text', () => {
+  expect(doneText('saved')).toBe('✓ Done');
+  expect(doneText('off')).toBe('✓ Done');
+  expect(doneText('none')).toBe('✓ Done · no transcript');
+  expect(doneText('failed')).toBe('✓ Done · transcript failed');
 });

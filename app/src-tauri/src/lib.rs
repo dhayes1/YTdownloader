@@ -41,6 +41,8 @@ pub fn run() {
             // The queue reads folder and choice as each video starts, so give it the saved ones now.
             let saved_choice = app.store(settings::STORE_FILE).ok().and_then(|s| s.get(settings::CHOICE));
             queue.set_choice(settings::resolve_choice(saved_choice));
+            let saved_transcripts = app.store(settings::STORE_FILE).ok().and_then(|s| s.get(settings::TRANSCRIPTS));
+            queue.set_transcripts(settings::resolve_transcripts(saved_transcripts));
             queue.set_folder(commands::current_folder(app.handle()));
 
             app.manage(queue);
@@ -107,6 +109,8 @@ pub fn run() {
             commands::get_choice,
             commands::get_video_quality,
             commands::set_choice,
+            commands::get_transcripts,
+            commands::set_transcripts,
             commands::get_folder,
             commands::pick_folder,
             commands::reveal,

@@ -24,6 +24,8 @@ export interface State {
   linkUrl: string;
   linkError?: string;
   choice: Choice;
+  /** Also save a transcript with each video. */
+  transcripts: boolean;
   /** Last video quality picked; MP3 -> Video restores it. */
   videoQuality: Quality;
   /** The "whole playlist or just this video?" question, while one is open. */
@@ -42,6 +44,8 @@ export type Action =
   | { type: 'toolsChecked'; missing: string[] }
   | { type: 'folderChanged'; folder: string }
   | { type: 'choiceChanged'; choice: Choice }
+  | { type: 'transcriptsChanged'; on: boolean }
+  | { type: 'transcriptsLoaded'; on: boolean }
   | { type: 'linkSubmitted'; url: string }
   | { type: 'kindChanged'; kind: 'video' | 'mp3' }
   | { type: 'videoQualityLoaded'; quality: Quality }
@@ -57,6 +61,7 @@ export const initialState: State = {
   linkUrl: '',
   choice: { type: 'video', quality: { type: 'best' } },
   videoQuality: { type: 'best' },
+  transcripts: false,
   folder: '',
   missingTools: [],
   rows: [],
@@ -74,6 +79,10 @@ export function reduce(s: State, a: Action): State {
 
     case 'choiceChanged':
       return { ...s, choice: a.choice, videoQuality: a.choice.type === 'video' ? a.choice.quality : s.videoQuality };
+
+    case 'transcriptsChanged':
+    case 'transcriptsLoaded':
+      return { ...s, transcripts: a.on };
 
     case 'kindChanged':
       return { ...s, choice: a.kind === 'video' ? { type: 'video', quality: s.videoQuality } : { type: 'mp3' } };
