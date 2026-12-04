@@ -105,7 +105,7 @@ async fn run_steps<B: Backend>(
         Some(prefix) => format!("{prefix} - {title}"),
         None => title,
     };
-    let (text, status) = if job.transcript {
+    let (text, mut status) = if job.transcript {
         check(cancel)?;
         transcript::build(backend, &info, cancel).await?
     } else {
@@ -122,7 +122,7 @@ async fn run_steps<B: Backend>(
                 video.vcodec.as_deref().unwrap_or(""),
                 audio.acodec.as_deref().unwrap_or(""),
             );
-            let out = place(&dir, &stem, container.ext(), text.as_deref(), created, video_dir)?;
+            let out = place(&dir, &stem, container.ext(), text.as_deref(), &mut status, created, video_dir);
             let video_part = part_path(&out, "video");
             let audio_part = part_path(&out, "audio");
 
@@ -147,7 +147,7 @@ async fn run_steps<B: Backend>(
         }
         DownloadKind::Mp3 => {
             let audio = select_audio(&info).ok_or(EngineError::NoStream("audio"))?;
-            let out = place(&dir, &stem, "mp3", text.as_deref(), created, video_dir)?;
+            let out = place(&dir, &stem, "mp3", text.as_deref(), &mut status, created, video_dir);
             let audio_part = part_path(&out, "audio");
 
             wait_for_streams(&[audio], cancel).await?;
@@ -168,30 +168,58 @@ async fn run_steps<B: Backend>(
 }
 
 /// Where the media file goes. With transcript `text`, that is a folder named for the video inside
-/// `dir`; the transcript is written there right away, next to the media name it will share.
+/// `dir`; the transcript is written there right away, under a name that shares the media's stem.
+/// If the folder or file can't be made, whatever was made is removed, the media goes flat as if
+/// there were no captions, and `status` becomes `Failed`: a transcript problem never fails the job.
 fn place(
     dir: &Path,
     stem: &str,
     ext: &str,
     text: Option<&str>,
+    status: &mut TranscriptStatus,
     created: &mut Vec<PathBuf>,
     video_dir: &mut Option<PathBuf>,
-) -> Result<PathBuf, EngineError> {
-    let Some(text) = text else {
-        return Ok(unique_path(dir, stem, ext));
-    };
+) -> PathBuf {
+    if let Some(text) = text {
+        match place_with_transcript(dir, stem, ext, text, created, video_dir) {
+            Ok(out) => return out,
+            Err(_) => *status = TranscriptStatus::Failed,
+        }
+    }
+    unique_path(dir, stem, ext)
+}
+
+fn place_with_transcript(
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+    text: &str,
+    created: &mut Vec<PathBuf>,
+    video_dir: &mut Option<PathBuf>,
+) -> std::io::Result<PathBuf> {
     let folder = dir.join(sanitize_filename(stem));
-    let existed = folder.is_dir();
+    let made_folder = !folder.exists();
     std::fs::create_dir_all(&folder)?;
-    if !existed {
+    // A stem that is free for both files, so neither an earlier media file nor an earlier
+    // transcript in a reused folder is overwritten.
+    let name = |n: u32| if n == 0 { stem.to_string() } else { format!("{stem} ({n})") };
+    let free = (0u32..)
+        .map(name)
+        .find(|s| !folder.join(format!("{s}.{ext}")).exists() && !folder.join(format!("{s}.transcript.txt")).exists())
+        .expect("an unused name always exists");
+    let transcript = folder.join(format!("{free}.transcript.txt"));
+    if let Err(e) = std::fs::write(&transcript, text) {
+        let _ = std::fs::remove_file(&transcript);
+        if made_folder {
+            let _ = std::fs::remove_dir(&folder);
+        }
+        return Err(e);
+    }
+    if made_folder {
         *video_dir = Some(folder.clone());
     }
-    let out = unique_path(&folder, stem, ext);
-    let name = out.file_stem().unwrap_or_default().to_string_lossy();
-    let transcript = folder.join(format!("{name}.transcript.txt"));
-    created.push(transcript.clone());
-    std::fs::write(&transcript, text)?;
-    Ok(out)
+    created.push(transcript);
+    Ok(folder.join(format!("{free}.{ext}")))
 }
 
 /// `Song.mkv` → `Song.video.part` in the same folder.
@@ -720,6 +748,39 @@ mod tests {
                 "Synthetic Video.transcript.txt"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn existing_transcript_is_never_overwritten_or_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Synthetic Video");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("Synthetic Video.transcript.txt"), "marker").unwrap();
+
+        // Cancelled job: the earlier transcript survives.
+        let cancel = CancellationToken::new();
+        cancel_soon(&cancel);
+        let (outcome, _) = run_transcript(&FakeBackend::blocking(Stage::Download), video(), dir.path(), None, None, cancel).await;
+        assert!(matches!(outcome, JobOutcome::Cancelled));
+        assert_eq!(std::fs::read_to_string(folder.join("Synthetic Video.transcript.txt")).unwrap(), "marker");
+        assert_eq!(files(&folder), ["Synthetic Video.transcript.txt"]);
+
+        // Completed job: the new pair gets the suffix.
+        let (outcome, _) = run_transcript(&FakeBackend::new(), video(), dir.path(), None, None, CancellationToken::new()).await;
+        assert_eq!(status_of(&outcome), TranscriptStatus::Saved);
+        assert_eq!(std::fs::read_to_string(folder.join("Synthetic Video.transcript.txt")).unwrap(), "marker");
+        assert_eq!(files(&folder), ["Synthetic Video (1).mkv", "Synthetic Video (1).transcript.txt", "Synthetic Video.transcript.txt"]);
+    }
+
+    #[tokio::test]
+    async fn unusable_video_folder_downloads_flat_with_failed_status() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Synthetic Video"), b"a file in the way").unwrap();
+        let (outcome, _) = run_transcript(&FakeBackend::new(), video(), dir.path(), None, None, CancellationToken::new()).await;
+        assert_eq!(status_of(&outcome), TranscriptStatus::Failed);
+        let JobOutcome::Done { path, .. } = outcome else { unreachable!() };
+        assert_eq!(path, dir.path().join("Synthetic Video.mkv"));
+        assert_eq!(files(dir.path()), ["Synthetic Video", "Synthetic Video.mkv"]);
     }
 
     #[tokio::test]

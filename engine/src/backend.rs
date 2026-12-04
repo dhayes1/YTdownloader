@@ -36,6 +36,10 @@ pub trait Backend: Send + Sync + 'static {
     async fn ffmpeg(&self, args: Vec<OsString>, cancel: &CancellationToken) -> Result<(), EngineError>;
 }
 
+/// How long a caption request may take, body included. Expiry is an ordinary `Http` error (not
+/// `Cancelled`), so the job reports the transcript as failed and carries on.
+const CAPTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The real backend: yt-dlp, reqwest, and ffmpeg.
 #[derive(Default)]
 pub struct SystemBackend {
@@ -67,7 +71,7 @@ impl Backend for SystemBackend {
 
     async fn fetch_text(&self, url: &str, cancel: &CancellationToken) -> Result<String, EngineError> {
         let get = async {
-            let resp = self.client.get(url).send().await.map_err(|e| EngineError::Http(e.to_string()))?;
+            let resp = self.client.get(url).timeout(CAPTION_TIMEOUT).send().await.map_err(|e| EngineError::Http(e.to_string()))?;
             let resp = resp.error_for_status().map_err(|e| EngineError::Http(e.to_string()))?;
             resp.text().await.map_err(|e| EngineError::Http(e.to_string()))
         };
