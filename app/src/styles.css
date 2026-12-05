@@ -16,6 +16,7 @@
   --error-text: #9b1c1c;
   --ok-bg: #ecf7ef;
   --ok-border: #9fd6ad;
+  --warn-text: #8a5300;
   --radius: 10px;
   --radius-sm: 8px;
 }
@@ -38,6 +39,7 @@
     --error-text: #ffb4b4;
     --ok-bg: #18291d;
     --ok-border: #2f6b3e;
+    --warn-text: #f0bd5e;
   }
 }
 
@@ -256,6 +258,7 @@ button:focus-visible {
 .icon-btn {
   flex-shrink: 0;
   width: 42px;
+  height: 40px;
   display: grid;
   place-items: center;
   background: var(--surface);
@@ -268,8 +271,25 @@ button:focus-visible {
   border-color: var(--accent);
 }
 
+.save-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.save-label {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.save-row .folder-path {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+
 .folder-path {
-  margin-top: -6px;
   color: var(--muted);
   font-size: 12px;
   overflow: hidden;
@@ -292,6 +312,16 @@ button:focus-visible {
 
 .primary:hover:not(:disabled) {
   background: var(--accent-hover);
+}
+
+.primary.stop-mode {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.primary.stop-mode:hover {
+  background: var(--track);
 }
 
 .primary:disabled {
@@ -509,12 +539,30 @@ button:focus-visible {
   color: #1f7a3a;
 }
 
+/* Transcript note right after "✓ Done" reads as one phrase. */
+.item-state[class*="note-"] {
+  margin-left: -4px;
+}
+
+.item-state.note-ok {
+  color: #1f7a3a;
+}
+
+.item-state.note-muted {
+  color: var(--muted);
+}
+
+.item-state.note-warn {
+  color: var(--warn-text);
+}
+
 .item-state.error-text {
   color: var(--error-text);
 }
 
 @media (prefers-color-scheme: dark) {
-  .ok-text {
+  .ok-text,
+  .item-state.note-ok {
     color: #6fd08a;
   }
 }
@@ -563,16 +611,16 @@ button:focus-visible {
 
 .queue-footer {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.footer-row {
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 30px;
+}
+
+.footer-buttons {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .totals {

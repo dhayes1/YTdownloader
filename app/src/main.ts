@@ -3,7 +3,7 @@
 import * as api from './api';
 import { QUALITY_CHOICES } from './format';
 import { createLinkSubmitter } from './link';
-import { initialState, reduce, type Action, type State } from './state';
+import { initialState, mainButton, reduce, type Action, type State } from './state';
 import type { Choice } from './types';
 import { render } from './view';
 
@@ -102,8 +102,11 @@ function wire(): void {
     if (folder) dispatch({ type: 'folderChanged', folder });
   });
 
-  root.querySelector('#start')!.addEventListener('click', () => void api.startQueue().catch(quiet));
-  root.querySelector('#stop')!.addEventListener('click', () => void api.stopQueue().catch(quiet));
+  // One button: Start when idle or paused, Stop while running.
+  root.querySelector('#start')!.addEventListener('click', () => {
+    if (mainButton(state).action === 'stop') void api.stopQueue().catch(quiet);
+    else void api.startQueue().catch(quiet);
+  });
   root.querySelector('#clear-finished')!.addEventListener('click', () => void api.clearFinished().catch(quiet));
   root.querySelector('#open-folder')!.addEventListener('click', () => {
     if (state.lastDonePath) api.reveal(state.lastDonePath).catch(quiet);

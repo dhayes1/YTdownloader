@@ -177,6 +177,12 @@ export function canStart(s: State): boolean {
 }
 
 /** True when a link can be added. */
+/** The one main button: Start (with the waiting count) when idle or paused, Stop while running. */
+export function mainButton(s: State): { action: 'start' | 'stop'; label: string; disabled: boolean } {
+  if (s.status === 'running') return { action: 'stop', label: 'Stop', disabled: false };
+  return { action: 'start', label: `Start (${waitingCount(s)} waiting)`, disabled: !canStart(s) };
+}
+
 export function canAdd(s: State): boolean {
   return s.link === 'idle' && s.missingTools.length === 0;
 }

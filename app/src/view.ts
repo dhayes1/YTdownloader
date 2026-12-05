@@ -1,8 +1,8 @@
 // Draws a State onto the elements in index.html and keeps the queue list in sync.
 // No logic beyond "what to show"; clicks are handled by delegation in main.ts via data-* attributes.
 
-import { QUALITY_CHOICES, doneText, phaseText, qualityLabel } from './format';
-import { canAdd, canStart, queueLayout, totals, waitingCount, type Row, type State } from './state';
+import { QUALITY_CHOICES, phaseText, qualityLabel, transcriptNote } from './format';
+import { canAdd, mainButton, queueLayout, totals, type Row, type State } from './state';
 
 const INSTALL_HINTS: Record<string, string> = {
   'yt-dlp': 'winget install yt-dlp.yt-dlp',
@@ -46,6 +46,8 @@ interface RowEls {
   li: HTMLLIElement;
   title: HTMLElement;
   state: HTMLElement;
+  /** What happened to the transcript, after "✓ Done". */
+  note: HTMLElement;
   bar: HTMLElement;
   fill: HTMLElement;
   percent: HTMLElement;
@@ -59,6 +61,8 @@ function createRow(r: Row): RowEls {
   const line = node('div', 'item-line');
   const title = node('span', 'item-title');
   const state = node('span', 'item-state');
+  const note = node('span', 'item-state');
+  note.hidden = true;
   const bar = node('div', 'bar');
   bar.setAttribute('role', 'progressbar');
   bar.setAttribute('aria-valuemin', '0');
@@ -66,9 +70,9 @@ function createRow(r: Row): RowEls {
   const fill = node('div', 'bar-fill');
   bar.append(fill);
   const percent = node('span', 'item-percent');
-  line.append(title, state, bar, percent, removeButton('data-remove-entry', r.id, 'Remove from queue'));
+  line.append(title, state, note, bar, percent, removeButton('data-remove-entry', r.id, 'Remove from queue'));
   li.append(line);
-  return { li, title, state, bar, fill, percent };
+  return { li, title, state, note, bar, fill, percent };
 }
 
 function updateRow(e: RowEls, r: Row, s: State): void {
@@ -85,8 +89,13 @@ function updateRow(e: RowEls, r: Row, s: State): void {
     case 'waiting':
       setText(e.state, 'Waiting');
       break;
-    case 'running':
-      setText(e.state, r.phase ? phaseText(r.phase) : '');
+    case 'running': {
+      // With a percent the bar says enough, so the title keeps the room; the phase moves to the
+      // bar's tooltip. Without one (merging, converting, starting) the phase text shows.
+      const phase = r.phase ? phaseText(r.phase) : '';
+      setText(e.state, r.percent === null ? phase : '');
+      e.bar.title = phase;
+      e.bar.setAttribute('aria-label', phase || 'Progress');
       e.bar.classList.toggle('indeterminate', r.percent === null);
       if (r.percent === null) {
         e.fill.style.width = '';
@@ -97,8 +106,9 @@ function updateRow(e: RowEls, r: Row, s: State): void {
       }
       setText(e.percent, r.percent === null ? '' : `${r.percent}%`);
       break;
+    }
     case 'done':
-      setText(e.state, doneText(r.state.transcript));
+      setText(e.state, '✓ Done');
       stateClass += ' ok-text';
       break;
     case 'failed':
@@ -107,6 +117,15 @@ function updateRow(e: RowEls, r: Row, s: State): void {
       break;
   }
   if (e.state.className !== stateClass) e.state.className = stateClass;
+  e.state.hidden = e.state.textContent === '';
+
+  const note = r.state.type === 'done' ? transcriptNote(r.state.transcript) : null;
+  e.note.hidden = note === null;
+  if (note) {
+    setText(e.note, note.text);
+    const noteClass = `item-state note-${note.tone}`;
+    if (e.note.className !== noteClass) e.note.className = noteClass;
+  }
 
   if (r.state.type === 'failed') li.setAttribute('data-toggle-failure', String(r.id));
   else li.removeAttribute('data-toggle-failure');
@@ -192,7 +211,6 @@ function renderAsk(s: State, root: HTMLElement): void {
 }
 
 export function render(s: State, root: HTMLElement): void {
-  const running = s.status === 'running';
 
   const url = el<HTMLInputElement>(root, 'url');
   el(root, 'clear-url').hidden = url.value === '';
@@ -243,19 +261,22 @@ export function render(s: State, root: HTMLElement): void {
   folder.textContent = s.folder;
   folder.title = s.folder;
 
-  // Start
+  // Start / Stop: one button in one place
+  const main = mainButton(s);
   const start = el<HTMLButtonElement>(root, 'start');
-  start.textContent = `Start (${waitingCount(s)} waiting)`;
-  start.disabled = !canStart(s);
+  setText(start, main.label);
+  start.disabled = main.disabled;
+  start.dataset.action = main.action;
+  start.classList.toggle('stop-mode', main.action === 'stop');
 
   // Queue list
   syncQueue(el(root, 'queue'), s);
   el(root, 'empty').hidden = s.rows.length > 0;
 
-  // Footer
+  // Footer (hidden until the list has something in it)
+  el(root, 'queue-footer').hidden = s.rows.length === 0 && s.groups.length === 0;
   const t = totals(s);
   el(root, 'totals').textContent = `${t.done} done · ${t.failed} failed · ${t.waiting} waiting`;
-  el(root, 'stop').hidden = !running;
   el<HTMLButtonElement>(root, 'clear-finished').disabled = t.done + t.failed === 0;
   el<HTMLButtonElement>(root, 'open-folder').disabled = !s.lastDonePath;
 }

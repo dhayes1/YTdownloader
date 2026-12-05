@@ -10,12 +10,12 @@ MP4 when they fit, MKV otherwise.
 Every link you add goes into a queue. A single video becomes one row; a playlist link becomes a
 folder row with one numbered row per video, saved into `<folder>\<playlist title>\` as
 `NN - Title.ext`. **Start** downloads the waiting rows one at a time, top to bottom, with the quality
-choice read as each video starts. **Stop** pauses after cancelling the running video, **✕** removes
+choice read as each video starts. While it runs, the same button becomes **Stop**, which pauses after cancelling the running video; **✕** removes
 a row or a whole playlist (cancelling it if it's running), and **Clear finished** tidies up done and
 failed rows. A link to a video inside a playlist asks whether to add the whole playlist or just that
 video. Pasting a link adds it straight away, and your last video quality is remembered. Closing the
 window while downloads are running asks "Downloads are in progress. Close anyway?" (**Close** or
-**Keep downloading**). Tick **Transcripts** to also save each video's captions as `<Title>.transcript.txt`; a video that has captions then goes in its own folder (`<folder>\<Title>\`, or `<playlist title>\NN - Title\` inside a playlist), and the setting is remembered. The PC stays awake while the queue runs. The queue isn't saved between runs.
+**Keep downloading**). Tick **Transcripts** to also save each video's captions as `<Title>.transcript.txt`; a video that has captions then goes in its own folder (`<folder>\<Title>\`, or `<playlist title>\NN - Title\` inside a playlist), and the setting is remembered. Finished rows note "transcript", "no transcript" or "transcript failed". The PC stays awake while the queue runs. The queue isn't saved between runs.
 
 ## Prerequisites
 

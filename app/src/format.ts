@@ -33,14 +33,19 @@ export function qualityLabel(q: Quality): string {
   }
 }
 
-/** The row text for a finished video, noting a missing or failed transcript. */
-export function doneText(t: TranscriptStatus): string {
+/**
+ * The note after "✓ Done" saying what happened to the transcript, with how to colour it.
+ * Null when transcripts were off.
+ */
+export function transcriptNote(t: TranscriptStatus): { text: string; tone: 'ok' | 'muted' | 'warn' } | null {
   switch (t) {
+    case 'off':
+      return null;
+    case 'saved':
+      return { text: '· transcript', tone: 'ok' };
     case 'none':
-      return '✓ Done · no transcript';
+      return { text: '· no transcript', tone: 'muted' };
     case 'failed':
-      return '✓ Done · transcript failed';
-    default:
-      return '✓ Done';
+      return { text: '· transcript failed', tone: 'warn' };
   }
 }

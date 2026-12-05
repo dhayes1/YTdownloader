@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { canAdd, canStart, initialState, queueLayout, reduce, totals, waitingCount, type Action, type State } from './state';
+import { canAdd, canStart, initialState, mainButton, queueLayout, reduce, totals, waitingCount, type Action, type State } from './state';
 import type { EntryState, QueueEntry, QueueEvent } from './types';
 
 function entry(id: number, opts: Partial<QueueEntry> = {}): QueueEntry {
@@ -159,6 +159,14 @@ describe('derived', () => {
     expect(canStart({ ...withWaiting, missingTools: ['ffmpeg'] })).toBe(false);
     expect(canStart({ ...withWaiting, status: 'running' })).toBe(false);
     expect(canStart({ ...withWaiting, status: 'paused' })).toBe(true);
+  });
+
+  test('mainButton is Start when idle or paused and Stop while running', () => {
+    const withWaiting = run([added([entry(1), entry(2)])], ready);
+    expect(mainButton(withWaiting)).toEqual({ action: 'start', label: 'Start (2 waiting)', disabled: false });
+    expect(mainButton(ready)).toEqual({ action: 'start', label: 'Start (0 waiting)', disabled: true });
+    expect(mainButton({ ...withWaiting, status: 'paused' })).toEqual({ action: 'start', label: 'Start (2 waiting)', disabled: false });
+    expect(mainButton({ ...withWaiting, status: 'running' })).toEqual({ action: 'stop', label: 'Stop', disabled: false });
   });
 
   test('totals count done, failed and waiting', () => {

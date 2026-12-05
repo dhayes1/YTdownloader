@@ -7,7 +7,7 @@ Tip: to queue a whole playlist, paste the playlist's own link (`youtube.com/play
 
 ## Screens and choices
 
-- [ ] **Empty state:** on launch, the link box with Add, the Video/MP3 toggle, the quality list, the folder, a disabled "Start (0 waiting)" button, and the hint "Paste a playlist or video link to start." show.
+- [ ] **Empty state:** on launch, the link box with Add, the Video/MP3 toggle, the quality list with Transcripts, the "Save to" folder line with its folder button, a disabled "Start (0 waiting)" button, and the hint "Paste a playlist or video link to start." show. The footer (totals, Clear finished, Open folder) is hidden until something is added.
 - [ ] **Paste a single video link:** "Getting video info…" shows, then one waiting row with the video's title is added and the link box clears.
 - [ ] **Quality list:** Best, Up to 1080p, Up to 720p, Smallest; the choice sticks, including after closing and reopening the app.
 - [ ] **Switch to MP3:** the quality list hides; switching back to Video restores it, with the same quality you had chosen.
@@ -33,9 +33,9 @@ Tip: to queue a whole playlist, paste the playlist's own link (`youtube.com/play
 
 ## Queue
 
-- [ ] **Start:** runs waiting rows top to bottom, one at a time; running rows show the phase, a progress bar, and a percent; done rows show "✓ Done".
+- [ ] **Start:** runs waiting rows top to bottom, one at a time; running rows show a progress bar and a percent (the phase text shows instead while there is no percent, e.g. Merging); done rows show "✓ Done". While running, the Start button turns into **Stop** in the same place.
 - [ ] **Totals:** the footer shows `N done · N failed · N waiting` and matches the rows.
-- [ ] **Stop then Start:** Stop cancels the running video (it goes back to Waiting) and pauses the queue; Start resumes from the top waiting row.
+- [ ] **Stop then Start:** the Stop button (where Start was) cancels the running video (it goes back to Waiting) and pauses the queue; Start resumes from the top waiting row.
 - [ ] **✕ on the running row:** it is cancelled and removed, and the queue continues with the next video.
 - [ ] **✕ on waiting, done, and failed rows:** each is removed; files already on disk are untouched.
 - [ ] **Failed row:** shows "Failed" with a short reason; clicking it shows the full message, and clicking again hides it.
@@ -43,10 +43,10 @@ Tip: to queue a whole playlist, paste the playlist's own link (`youtube.com/play
 - [ ] **Open folder:** enabled after a video finishes; opens File Explorer at that file. The file plays in VLC with sound.
 - [ ] **Quality change mid-queue:** change the quality while rows are running; only rows that haven't started use the new choice.
 - [ ] **Same video twice:** the second file is named `… (1).mp4` / `.mkv` / `.mp3`; the first is untouched.
-- [ ] **MP3:** an MP3 queue completes and the files play.
-- [ ] **Transcripts, single video:** tick Transcripts, add a captioned video, Start. It lands in `<folder>\<Title>\` with the video and `<Title>.transcript.txt`; the row says "✓ Done".
+- [ ] **MP3:** an MP3 queue completes and the files play. With MP3 picked the quality list hides; Transcripts and the folder button keep their size.
+- [ ] **Transcripts, single video:** tick Transcripts, add a captioned video, Start. It lands in `<folder>\<Title>\` with the video and `<Title>.transcript.txt`; the row says "✓ Done · transcript".
 - [ ] **Transcripts, playlist:** add a 2-video playlist with Transcripts ticked; each video gets its own `NN - Title\` folder inside the playlist folder, with its `.transcript.txt`.
-- [ ] **Transcripts, no captions:** a video without captions still downloads as usual (no video folder); the row says "✓ Done · no transcript".
+- [ ] **Transcripts, no captions:** a video without captions still downloads as usual (no video folder); the row says "✓ Done · no transcript" with the note in grey. A failed transcript shows "✓ Done · transcript failed" with the note in amber.
 - [ ] **Transcripts with MP3:** with MP3 and Transcripts ticked, the `.mp3` and `.transcript.txt` are both in the video's folder.
 - [ ] **Transcripts remembered:** leave the box ticked, restart the app; it is still ticked.
 - [ ] **Transcripts, Stop:** with Transcripts ticked, Stop during a video's download: no video folder or `.transcript.txt` is left behind.
